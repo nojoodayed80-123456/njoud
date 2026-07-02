@@ -1,0 +1,71 @@
+function doPost(e) {
+  try {
+    var jsonString = e.postData.contents;
+    var data = JSON.parse(jsonString);
+    
+    // استقبال نص الرسالة ورقم المعلمة القادم من الواتساب
+    var userMessage = data.message.trim();
+    var userPhone = data.phone;
+    var teacherName = data.sender_name || "معلمة";
+    
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+    var responseMessage = "";
+    
+    // السيناريو 1: طلب استعراض الحصص المتاحة اليوم
+    if (userMessage === "1" || userMessage.toLowerCase() === "قائمة") {
+      responseMessage = "🤖 حصص مختبر الحاسوب اليوم:\n\n";
+      var bookedPeriods = sheet.getColumnValues ? sheet.getColumnValues(2) : []; // محاكاة فحص الحصص المحجوزة
+      
+      responseMessage += "ارسل كلمة (حجز) متبوعة ببياناتك بالشكل التالي لتثبيت الموعد:\n";
+      responseMessage += "حجز - [رقم الحصة] - [الصف] - [المادة] - [الدرس]\n\n";
+      responseMessage += "مثال:\nحجز - 3 - السابع أ - حاسوب - المصفوفات";
+    } 
+    
+    // السيناريو 2: معالجة رسالة الحجز والتفريغ التلقائي في السجل
+    else if (userMessage.startsWith("حجز")) {
+      var parts = userMessage.split("-");
+      if (parts.length < 5) {
+        responseMessage = "❌ خطأ في الصيغة! يرجى الإرسال بالشكل الصحيح:\nحجز - رقم الحصة - الصف - المادة - الدرس";
+      } else {
+        var period = parts[1].trim();
+        var className = parts[2].trim();
+        var subject = parts[3].trim();
+        var lesson = parts[4].trim();
+        
+        // التحقق من عدم تضارب المواعيد (هل الحصة محجوزة اليوم؟)
+        var dataRange = sheet.getDataRange().getValues();
+        var todayStr = Utilities.formatDate(new Date(), "GMT+3", "yyyy-MM-dd");
+        var isAlreadyBooked = false;
+        
+        for (var i = 1; i < dataRange.length; i++) {
+          var rowDate = Utilities.formatDate(new Date(dataRange[i][0]), "GMT+3", "yyyy-MM-dd");
+          if (rowDate === todayStr && dataRange[i][1].toString() === period) {
+            isAlreadyBooked = true;
+            responseMessage = "⚠️ نعتذر منكِ! الحصة (" + period + ") محجوزة مسبقاً اليوم لصف " + dataRange[i][4] + " من قِبل " + dataRange[i][2];
+            break;
+          }
+        }
+        
+        // إذا كانت الحصة شاغرة، يتم تفريغ البيانات فوراً في السجل الرقمي
+        if (!isAlreadyBooked) {
+          sheet.appendRow([new Date(), period, teacherName, userPhone, className, subject, lesson]);
+          responseMessage = "✅ تم الحجز وتفريغ البيانات بالسجل الرقمي بنجاح!\n\n" +
+                            "👤 المعلمة: " + teacherName + "\n" +
+                            "⏱️ الحصة: " + period + "\n" +
+                            "🚪 الصف: " + className + "\n" +
+                            "📚 الدرس: " + lesson;
+        }
+      }
+    } 
+    // الرد الافتراضي عند بدء المحادثة
+    else {
+      responseMessage = "أهلاً بكِ في نظام حجز مختبر الحاسوب 🤖\n\nيرجى اختيار رقم الإجراء:\n1️⃣ أرسل رقم (1) لمعرفة الحصص وطريقة الحجز.\n2️⃣ أرسل كلمة (حجز) مباشرة مع بيانات الدرس للتفريغ بالسجل.";
+    }
+    
+    // إرسال الرد المبرمج ليعود إلى الواتساب
+    return ContentService.createTextOutput(JSON.stringify({"reply": responseMessage})).setMimeType(ContentService.MimeType.JSON);
+    
+  } catch(error) {
+    return ContentService.createTextOutput(JSON.stringify({"error": error.toString()})).setMimeType(ContentService.MimeType.JSON);
+  }
+}
